@@ -1,4 +1,4 @@
-﻿const path = require('node:path');
+const path = require('node:path');
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const { createProgressStore } = require('../src/progress-store');
 const { createAutomationEngine } = require('../src/automation-engine');
@@ -94,9 +94,9 @@ ipcMain.handle('app:get-startup-state', async () => {
       searchDelayMs: 1000,
       resultLoadDelayMs: 4000,
       discountRate: 0,
+      chromeExecutablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
       requireElevenStreetSeller: true,
       requireExactPrice: true,
-      chromeExecutablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
       outputDirectoryPath: getDefaultOutputDirectory(),
     },
   };
@@ -200,3 +200,4 @@ ipcMain.handle('app:choose-excel-file', async () => {
   });
   return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
 });
+

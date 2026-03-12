@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
@@ -11,13 +11,13 @@
     <header class="hero">
       <div>
         <p class="eyebrow">Naver Shopping Runner</p>
-        <h1>네이버 로그인 후 가격비교에서 11번가 확인</h1>
-        <p class="subcopy">먼저 로그인 창을 열고 네이버 로그인을 완료한 다음 시작하세요. 할인율이 있으면 할인 적용 가격으로 비교하고, 결과와 로그는 작업 후 저장 버튼으로 따로 저장할 수 있습니다.</p>
+        <h1>일반 크롬으로 네이버 가격비교에서 11번가 확인</h1>
+        <p class="subcopy">PC에 설치된 일반 크롬을 사용합니다. 할인율이 있으면 할인 적용 가격으로 비교하고, 결과와 로그는 작업 후 저장 버튼으로 저장할 수 있습니다.</p>
       </div>
       <div class="status-card">
         <div id="runner-state" class="pill idle">대기 중</div>
         <div id="current-product" class="store-status">현재 상품 없음</div>
-        <div id="naver-status" class="store-status">네이버 로그인 창을 열어 주세요</div>
+        <div id="naver-status" class="store-status">일반 크롬 로그인 창을 열어 주세요</div>
       </div>
     </header>
 
@@ -30,7 +30,7 @@
         </div>
 
         <div class="action-row">
-          <button id="prepare-button" type="button">네이버 로그인 창 열기</button>
+          <button id="prepare-button" type="button">일반 크롬 로그인 창 열기</button>
           <button id="start-button" class="primary">시작</button>
           <button id="stop-button">중지</button>
           <button id="resume-button">재개</button>
@@ -60,8 +60,8 @@
           <label>할인율(%)
             <input id="discount-rate" type="number" min="0" step="0.1" />
           </label>
-          <label>크롬 경로
-            <input id="chrome-path" type="text" />
+          <label>크롬 실행 경로
+            <input id="chrome-path" type="text" placeholder="C:\Program Files\Google\Chrome\Application\chrome.exe" />
           </label>
           <label>결과 저장 폴더
             <div class="inline-input">

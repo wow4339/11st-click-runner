@@ -8,7 +8,7 @@
     "license":  "UNLICENSED",
     "scripts":  {
                     "start":  "electron .",
-                    "build":  "electron-builder --win portable"
+                    "build":  "electron-builder --win nsis"
                 },
     "dependencies":  {
                          "exceljs":  "^4.4.0",
@@ -28,12 +28,16 @@
                                 "electron/**/*",
                                 "src/**/*",
                                 "node_modules/**/*",
+                                "node_modules/playwright-core/.local-browsers/**/*",
                                 "package.json"
                             ],
+                  "asarUnpack":  [
+                                     "node_modules/playwright-core/.local-browsers/**/*"
+                                 ],
                   "win":  {
                               "target":  [
                                              {
-                                                 "target":  "portable",
+                                                 "target":  "nsis",
                                                  "arch":  [
                                                               "x64"
                                                           ]

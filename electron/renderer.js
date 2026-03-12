@@ -1,4 +1,4 @@
-﻿const stateEl = document.getElementById('runner-state');
+const stateEl = document.getElementById('runner-state');
 const currentProductEl = document.getElementById('current-product');
 const naverStatusEl = document.getElementById('naver-status');
 const excelFilePathEl = document.getElementById('excel-file-path');
@@ -51,9 +51,9 @@ function readSettings() {
     searchDelayMs: Number(searchDelayEl.value || 1000),
     resultLoadDelayMs: Number(resultLoadDelayEl.value || 4000),
     discountRate: Number(discountRateEl.value || 0),
+    chromeExecutablePath: chromePathEl.value.trim(),
     requireElevenStreetSeller: requireSellerEl.checked,
     requireExactPrice: requirePriceEl.checked,
-    chromeExecutablePath: chromePathEl.value.trim(),
     outputDirectoryPath: outputDirectoryEl.value.trim(),
   };
 }
@@ -62,10 +62,10 @@ function applySettings(settings) {
   searchDelayEl.value = settings.searchDelayMs;
   resultLoadDelayEl.value = settings.resultLoadDelayMs;
   discountRateEl.value = settings.discountRate || 0;
+  chromePathEl.value = settings.chromeExecutablePath || '';
   requireSellerEl.checked = settings.requireElevenStreetSeller;
   requirePriceEl.checked = settings.requireExactPrice;
-  chromePathEl.value = settings.chromeExecutablePath;
-  outputDirectoryEl.value = settings.outputDirectoryPath;
+  outputDirectoryEl.value = settings.outputDirectoryPath || '';
 }
 
 function renderSavedProgress(progress) {
@@ -102,13 +102,13 @@ chooseFileButtonEl.addEventListener('click', async () => {
 
 prepareButtonEl.addEventListener('click', async () => {
   try {
-    appendLog('네이버 로그인 창을 새로 엽니다. 로그인 후 이 앱으로 돌아와 시작을 누르세요.');
+    appendLog('일반 크롬 로그인 창을 엽니다. 로그인 후 이 앱으로 돌아와 시작을 누르세요.');
     await window.runnerApi.prepareNaver({ settings: readSettings() });
     loginWindowOpened = true;
-    setNaverStatus('네이버 로그인 창 열림 - 로그인 후 시작 가능');
-    appendLog('로그인 창이 열렸습니다. 로그인 완료 후 바로 시작할 수 있습니다.');
+    setNaverStatus('일반 크롬 로그인 창 열림 - 로그인 후 시작 가능');
+    appendLog('일반 크롬 로그인 창이 열렸습니다. 로그인 완료 후 바로 시작할 수 있습니다.');
   } catch (error) {
-    appendLog(`네이버 로그인 창 열기 오류: ${error.message || error}`);
+    appendLog(`일반 크롬 로그인 창 열기 오류: ${error.message || error}`);
     setNaverStatus('로그인 창을 열지 못했습니다');
     setRunnerState('error', '오류');
   }
@@ -124,7 +124,7 @@ chooseOutputDirectoryEl.addEventListener('click', async () => {
 startButtonEl.addEventListener('click', async () => {
   try {
     if (!loginWindowOpened) {
-      appendLog('로그인 창이 아직 열리지 않았습니다. 먼저 네이버 로그인 창을 열어 주세요.');
+      appendLog('로그인 창이 아직 열리지 않았습니다. 먼저 일반 크롬 로그인 창을 열어 주세요.');
     }
 
     setRunnerState('running', '실행 중');
@@ -141,7 +141,7 @@ startButtonEl.addEventListener('click', async () => {
 resumeButtonEl.addEventListener('click', async () => {
   try {
     if (!loginWindowOpened) {
-      appendLog('로그인 창이 아직 열리지 않았습니다. 먼저 네이버 로그인 창을 열어 주세요.');
+      appendLog('로그인 창이 아직 열리지 않았습니다. 먼저 일반 크롬 로그인 창을 열어 주세요.');
     }
 
     setRunnerState('resuming', '재개 중');
@@ -190,7 +190,7 @@ resetButtonEl.addEventListener('click', async () => {
   currentNameEl.textContent = '-';
   currentPriceEl.textContent = '-';
   currentProductEl.textContent = '현재 상품 없음';
-  setNaverStatus('네이버 로그인 창을 다시 열어 주세요');
+  setNaverStatus('일반 크롬 로그인 창을 다시 열어 주세요');
   loginWindowOpened = false;
   setRunnerState('idle', '대기 중');
 });
