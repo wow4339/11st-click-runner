@@ -1,0 +1,46 @@
+{
+    "name":  "click-11st-products",
+    "version":  "1.0.0",
+    "private":  true,
+    "description":  "11st multi-store click runner desktop app",
+    "author":  "Codex",
+    "main":  "electron/main.js",
+    "license":  "UNLICENSED",
+    "scripts":  {
+                    "start":  "electron .",
+                    "build":  "electron-builder --win portable"
+                },
+    "dependencies":  {
+                         "exceljs":  "^4.4.0",
+                         "playwright":  "^1.58.2"
+                     },
+    "devDependencies":  {
+                            "electron":  "^36.3.2",
+                            "electron-builder":  "^26.0.12"
+                        },
+    "build":  {
+                  "appId":  "com.local.click11st",
+                  "productName":  "11st Click Runner",
+                  "directories":  {
+                                      "output":  "dist"
+                                  },
+                  "files":  [
+                                "electron/**/*",
+                                "src/**/*",
+                                "node_modules/**/*",
+                                "package.json"
+                            ],
+                  "win":  {
+                              "target":  [
+                                             {
+                                                 "target":  "portable",
+                                                 "arch":  [
+                                                              "x64"
+                                                          ]
+                                             }
+                                         ],
+                              "signAndEditExecutable":  false
+                          },
+                  "npmRebuild":  false
+              }
+}

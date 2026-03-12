@@ -1,0 +1,11 @@
+﻿node_modules/
+dist/
+.tools/
+.npm-cache/
+build.log
+run.log
+run.err
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
