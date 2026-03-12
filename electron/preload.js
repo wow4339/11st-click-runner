@@ -1,9 +1,10 @@
-﻿const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('runnerApi', {
   getStartupState: () => ipcRenderer.invoke('app:get-startup-state'),
   prepareNaver: (payload) => ipcRenderer.invoke('app:prepare-naver', payload),
   recheckNaver: () => ipcRenderer.invoke('app:recheck-naver'),
+  previewExecutionPlan: (payload) => ipcRenderer.invoke('app:preview-execution-plan', payload),
   start: (payload) => ipcRenderer.invoke('app:start', payload),
   resume: (payload) => ipcRenderer.invoke('app:resume', payload),
   saveResult: (payload) => ipcRenderer.invoke('app:save-result', payload),

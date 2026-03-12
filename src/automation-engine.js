@@ -1,5 +1,5 @@
-const { chromium } = require('playwright');
-const { readInputWorkbook } = require('./log-writer');
+﻿const { chromium } = require('playwright');
+const { readInputWorkbook, buildExecutionPlan, PROCESS_STATUS_KEY, PROCESS_STATUS_EXECUTED } = require('./log-writer');
 
 class StopRequestedError extends Error {
   constructor() {
@@ -11,9 +11,17 @@ class StopRequestedError extends Error {
 const PRODUCT_NAME_KEY = '\uC0C1\uD488\uBA85';
 const PRICE_KEY = '\uAC00\uACA9';
 const RESULT_VALUE_KEY = '\uACB0\uACFC\uAC12';
+const LOWEST_PRICE_COMPARISON_KEY = '\uCD5C\uC800\uAC00 \uBE44\uAD50';
 
 const RESULT_SUCCESS = '\uD074\uB9AD\uC131\uACF5';
 const RESULT_FAIL = '\uD074\uB9AD\uC2E4\uD328(\uC77C\uCE58\uD558\uB294 \uC0C1\uD488\uC744 \uCC3E\uC9C0 \uBABB\uD568)';
+const LOWEST_PRICE_RESULT = '\uCD5C\uC800\uAC00';
+const LOWEST_PRICE_UNAVAILABLE = '\uBE44\uAD50 \uBD88\uAC00';
+const LOWEST_PRICE_SIMILARITY_THRESHOLD = 0.95;
+const SUMMARY_LOG_INPUT = '\uC0C8 \uD30C\uC77C';
+const SUMMARY_LOG_COMPARISON = '\uAE30\uC874 \uD30C\uC77C \uAE30\uC900 \uC911\uBCF5';
+const SUMMARY_LOG_DUPLICATE = '\uC0C8 \uD30C\uC77C \uB0B4\uBD80 \uC911\uBCF5';
+const SUMMARY_LOG_RUNNABLE = '\uCD5C\uC885 \uC2E4\uD589 \uB300\uC0C1';
 
 const NAVER_SEARCH_URL = 'https://search.shopping.naver.com/search/all?query=';
 const NAVER_LOGIN_URL = 'https://nid.naver.com/nidlogin.login';
@@ -21,15 +29,23 @@ const VIEWPORT = { width: 1440, height: 1200 };
 const PRODUCT_LINK_SELECTOR = 'a.product_link__aFnaq[href], a[href][data-shp-contents-id], a[href][title]';
 const POPUP_KEEP_OPEN_MS = 30000;
 
+const MARKET_CONFIGS = {
+  '11st': { label: '11번가' },
+  gmarket: { label: 'G마켓' },
+  auction: { label: '옥션' },
+};
+
 const DEFAULTS = {
+  targetMarket: '11st',
   searchDelayMs: 1000,
   resultLoadDelayMs: 4000,
-  requireElevenStreetSeller: true,
+  requireTargetSeller: true,
   requireExactPrice: true,
   discountRate: 0,
   priceTolerance: 10,
   chromeExecutablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   outputDirectoryPath: '',
+  checkLowestPrice: true,
 };
 
 function sleep(ms) {
@@ -41,13 +57,32 @@ function normalizeSettings(settings) {
   return {
     ...DEFAULTS,
     ...source,
+    targetMarket: MARKET_CONFIGS[source.targetMarket] ? source.targetMarket : DEFAULTS.targetMarket,
     searchDelayMs: Number(source.searchDelayMs || DEFAULTS.searchDelayMs),
     resultLoadDelayMs: Number(source.resultLoadDelayMs || DEFAULTS.resultLoadDelayMs),
     discountRate: Number(source.discountRate || DEFAULTS.discountRate),
     priceTolerance: Number(source.priceTolerance || DEFAULTS.priceTolerance),
-    requireElevenStreetSeller: source.requireElevenStreetSeller !== false,
+    requireTargetSeller: source.requireTargetSeller ?? source.requireElevenStreetSeller !== false,
     requireExactPrice: source.requireExactPrice !== false,
   };
+}
+
+function getMarketConfig(targetMarket) {
+  return MARKET_CONFIGS[targetMarket] || MARKET_CONFIGS[DEFAULTS.targetMarket];
+}
+
+function candidateMatchesTargetMarket(candidate, targetMarket) {
+  if (!candidate) {
+    return false;
+  }
+
+  if (targetMarket === 'gmarket') {
+    return candidate.isGmarket;
+  }
+  if (targetMarket === 'auction') {
+    return candidate.isAuction;
+  }
+  return candidate.isElevenStreet;
 }
 
 function arraysEqual(left, right) {
@@ -115,16 +150,18 @@ function pricesMatch(rowPrice, candidatePrice, settings) {
   return Math.abs(expectedPrice - candidatePrice) <= settings.priceTolerance;
 }
 
-function createFreshProgress(filePath, rows, settings) {
+function createFreshProgress(filePath, rows, settings, comparisonFilePath = '', executionSummary = null, initialResults = {}) {
   return {
     inputFilePath: filePath,
+    comparisonFilePath,
     inputRows: rows,
     currentRowIndex: 0,
     currentProductName: '',
     currentPrice: '',
-    results: {},
+    results: { ...initialResults },
     status: 'idle',
     settingsSnapshot: settings,
+    executionSummary,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -283,11 +320,15 @@ function createAutomationEngine({ progressStore }) {
         const isForeign = Array.from(scope.querySelectorAll('button')).some((button) => compactText(button.textContent) === '\uD574\uC678');
         const price = parsePrice(scope, anchor);
 
+        const normalizedSellerText = sellerText.toLowerCase();
+
         return {
           href: anchor.href,
           productName,
           sellerText,
           isElevenStreet: sellerText.includes('\u0031\u0031\uBC88\uAC00'),
+          isGmarket: normalizedSellerText.includes('g마켓') || normalizedSellerText.includes('gmarket'),
+          isAuction: normalizedSellerText.includes('옥션') || normalizedSellerText.includes('auction'),
           isForeign,
           price,
         };
@@ -314,7 +355,7 @@ function createAutomationEngine({ progressStore }) {
     const ranked = rankCandidates(candidates, row, settings);
     return ranked
       .filter((candidate) => !candidate.isForeign)
-      .filter((candidate) => !settings.requireElevenStreetSeller || candidate.isElevenStreet)
+      .filter((candidate) => !settings.requireTargetSeller || candidateMatchesTargetMarket(candidate, settings.targetMarket))
       .filter((candidate) => candidate.similarity >= 0.9)
       .filter((candidate) => pricesMatch(row[PRICE_KEY], candidate.price, settings))
       .sort((left, right) => {
@@ -323,6 +364,68 @@ function createAutomationEngine({ progressStore }) {
         }
         return right.similarity - left.similarity;
       })[0] || null;
+  }
+
+  function formatPrice(value) {
+    if (value === null || value === undefined || Number.isNaN(Number(value))) {
+      return '';
+    }
+
+    return new Intl.NumberFormat('ko-KR').format(Number(value)) + '\uC6D0';
+  }
+
+  function analyzeLowestPrice(candidates, matchedCandidate, row) {
+    if (!matchedCandidate || matchedCandidate.price === null || matchedCandidate.price === undefined) {
+      return {
+        value: LOWEST_PRICE_UNAVAILABLE,
+        comparableCandidates: [],
+        lowestPrice: null,
+        targetPrice: matchedCandidate && matchedCandidate.price != null ? matchedCandidate.price : null,
+      };
+    }
+
+    const comparableCandidates = rankCandidates(candidates, row, DEFAULTS).filter((candidate) =>
+      !candidate.isForeign &&
+      candidate.price !== null &&
+      candidate.price !== undefined &&
+      candidate.similarity >= LOWEST_PRICE_SIMILARITY_THRESHOLD
+    );
+
+    if (!comparableCandidates.length) {
+      return {
+        value: LOWEST_PRICE_UNAVAILABLE,
+        comparableCandidates,
+        lowestPrice: null,
+        targetPrice: matchedCandidate.price,
+      };
+    }
+
+    const lowestPrice = comparableCandidates.reduce((min, candidate) => Math.min(min, candidate.price), Number.POSITIVE_INFINITY);
+    if (!Number.isFinite(lowestPrice)) {
+      return {
+        value: LOWEST_PRICE_UNAVAILABLE,
+        comparableCandidates,
+        lowestPrice: null,
+        targetPrice: matchedCandidate.price,
+      };
+    }
+
+    if (matchedCandidate.price <= lowestPrice) {
+      return {
+        value: LOWEST_PRICE_RESULT,
+        comparableCandidates,
+        lowestPrice,
+        targetPrice: matchedCandidate.price,
+      };
+    }
+
+    const gap = matchedCandidate.price - lowestPrice;
+    return {
+      value: `\uCD5C\uC800\uAC00 \uC544\uB2D8 (\uCD5C\uC800\uAC00 ${formatPrice(lowestPrice)} / +${formatPrice(gap)})`,
+      comparableCandidates,
+      lowestPrice,
+      targetPrice: matchedCandidate.price,
+    };
   }
 
   async function performSearch(page, query, settings) {
@@ -410,15 +513,32 @@ function createAutomationEngine({ progressStore }) {
     return true;
   }
 
-  async function runBatchInternal({ filePath, settings, callbacks, resumeProgress }) {
+  async function runBatchInternal({ filePath, comparisonFilePath = '', settings, callbacks, resumeProgress }) {
     const normalizedSettings = normalizeSettings(settings);
     const workbookData = await readInputWorkbook(filePath);
-    const rows = workbookData.rows;
+    const sourceRows = workbookData.rows;
+    const comparisonWorkbookData = comparisonFilePath ? await readInputWorkbook(comparisonFilePath) : { rows: [] };
+    const executionPlan = buildExecutionPlan({
+      inputRows: sourceRows,
+      comparisonRows: comparisonWorkbookData.rows,
+    });
+    const rows = executionPlan.rowsToRun;
     const resumeRows = resumeProgress && resumeProgress.inputRows;
+    const initialResults = { ...executionPlan.skippedResults };
 
     let progress = resumeProgress && arraysEqual(resumeRows, rows)
-      ? { ...resumeProgress, settingsSnapshot: normalizedSettings }
-      : createFreshProgress(filePath, rows, normalizedSettings);
+      ? {
+          ...resumeProgress,
+          inputRows: rows,
+          comparisonFilePath,
+          settingsSnapshot: normalizedSettings,
+          executionSummary: executionPlan.summary,
+          results: {
+            ...initialResults,
+            ...(resumeProgress.results || {}),
+          },
+        }
+      : createFreshProgress(filePath, rows, normalizedSettings, comparisonFilePath, executionPlan.summary, initialResults);
 
     const controller = { stopRequested: false };
     currentRun = controller;
@@ -427,10 +547,28 @@ function createAutomationEngine({ progressStore }) {
 
     let browser;
     let context;
-    let page;
-    const pendingPopupTasks = new Set();
+    let page;    const pendingPopupTasks = new Set();
+
+    emit(callbacks, 'onLog', SUMMARY_LOG_INPUT + ' ' + String(executionPlan.summary.inputTotalCount) + '건 읽음');
+    emit(callbacks, 'onLog', SUMMARY_LOG_COMPARISON + ' ' + String(executionPlan.summary.skippedByComparisonCount) + '건 제외');
+    if (executionPlan.summary.skippedByDuplicateCount) {
+      emit(callbacks, 'onLog', SUMMARY_LOG_DUPLICATE + ' ' + String(executionPlan.summary.skippedByDuplicateCount) + '건 제외');
+    }
+    emit(callbacks, 'onLog', SUMMARY_LOG_RUNNABLE + ' ' + String(executionPlan.summary.runnableCount) + '건');
 
     try {
+      if (!rows.length) {
+        progress.status = 'completed';
+        progress.currentRowIndex = 0;
+        progress.currentProductName = '';
+        progress.currentPrice = '';
+        await progressStore.clearProgress();
+        emit(callbacks, 'onBatchProgress', { current: 0, total: 0, productName: '' });
+        emit(callbacks, 'onItemProgress', { current: 0, total: 0 });
+        emit(callbacks, 'onState', { status: 'completed', message: '새로 실행할 상품이 없습니다.' });
+        emit(callbacks, 'onProgress', progress);
+        return;
+      }
       if (preparedSession) {
         browser = preparedSession.browser;
         context = preparedSession.context;
@@ -457,9 +595,14 @@ function createAutomationEngine({ progressStore }) {
         emit(callbacks, 'onBatchProgress', { current: index + 1, total: rows.length, productName });
         emit(callbacks, 'onLog', 'Processing: ' + productName);
 
-        let result = { [RESULT_VALUE_KEY]: RESULT_FAIL };
+        let result = {
+          [RESULT_VALUE_KEY]: RESULT_FAIL,
+          [LOWEST_PRICE_COMPARISON_KEY]: LOWEST_PRICE_UNAVAILABLE,
+          [PROCESS_STATUS_KEY]: PROCESS_STATUS_EXECUTED,
+        };
 
         try {
+          const targetMarketConfig = getMarketConfig(normalizedSettings.targetMarket);
           const searchQueries = buildSearchQueries(productName, 3);
           let comparedCandidates = [];
           let match = null;
@@ -474,18 +617,38 @@ function createAutomationEngine({ progressStore }) {
             }
 
             comparedCandidates = rankCandidates(candidates, row, normalizedSettings);
-            const elevenStreetCount = comparedCandidates.filter((candidate) => candidate.isElevenStreet).length;
-            emit(callbacks, 'onLog', 'Candidates found: ' + candidates.length + ' / 11st candidates: ' + elevenStreetCount);
+            const targetMarketCount = comparedCandidates.filter((candidate) => candidateMatchesTargetMarket(candidate, normalizedSettings.targetMarket)).length;
+            emit(callbacks, 'onLog', 'Candidates found: ' + candidates.length + ' / ' + targetMarketConfig.label + ' candidates: ' + targetMarketCount);
             match = findMatchingOffer(candidates, row, normalizedSettings);
             break;
           }
 
           if (match) {
+            if (normalizedSettings.checkLowestPrice !== false) {
+              const lowestPriceAnalysis = analyzeLowestPrice(comparedCandidates, match, row);
+              result[LOWEST_PRICE_COMPARISON_KEY] = lowestPriceAnalysis.value;
+              emit(callbacks, 'onLog', 'Lowest price candidates: ' + String(lowestPriceAnalysis.comparableCandidates.length));
+              emit(
+                callbacks,
+                'onLog',
+                'Matched price: ' + (lowestPriceAnalysis.targetPrice == null ? LOWEST_PRICE_UNAVAILABLE : formatPrice(lowestPriceAnalysis.targetPrice))
+              );
+              emit(
+                callbacks,
+                'onLog',
+                'Page lowest price: ' + (lowestPriceAnalysis.lowestPrice == null ? LOWEST_PRICE_UNAVAILABLE : formatPrice(lowestPriceAnalysis.lowestPrice))
+              );
+              emit(callbacks, 'onLog', 'Lowest price result: ' + lowestPriceAnalysis.value);
+            }
+
             const didClick = await clickOffer(page, context, match, callbacks, pendingPopupTasks);
-            result = { [RESULT_VALUE_KEY]: didClick ? RESULT_SUCCESS : RESULT_FAIL };
-            emit(callbacks, 'onLog', 'Matched 11st item: ' + match.productName + ' / ' + String(match.price || '') + ' / similarity=' + String(match.similarity));
+            result = {
+              ...result,
+              [RESULT_VALUE_KEY]: didClick ? RESULT_SUCCESS : RESULT_FAIL,
+            };
+            emit(callbacks, 'onLog', 'Matched ' + targetMarketConfig.label + ' item: ' + match.productName + ' / ' + String(match.price || '') + ' / similarity=' + String(match.similarity));
           } else {
-            emit(callbacks, 'onLog', 'No matching 11st item found.');
+            emit(callbacks, 'onLog', 'No matching ' + targetMarketConfig.label + ' item found.');
           }
         } catch (error) {
           emit(callbacks, 'onLog', 'Row error: ' + String(error.message || error));
@@ -540,11 +703,22 @@ function createAutomationEngine({ progressStore }) {
     },
     loadProgress: progressStore.loadProgress,
     clearProgress: progressStore.clearProgress,
-    runBatchFromExcel: ({ filePath, settings, callbacks }) => runBatchInternal({ filePath, settings, callbacks, resumeProgress: null }),
-    resumeBatch: ({ filePath, settings, resumeProgress, callbacks }) => runBatchInternal({ filePath, settings, callbacks, resumeProgress }),
+    runBatchFromExcel: ({ filePath, comparisonFilePath, settings, callbacks }) => runBatchInternal({ filePath, comparisonFilePath, settings, callbacks, resumeProgress: null }),
+    resumeBatch: ({ filePath, comparisonFilePath, settings, resumeProgress, callbacks }) => runBatchInternal({ filePath, comparisonFilePath, settings, callbacks, resumeProgress }),
   };
 }
 
 module.exports = {
   createAutomationEngine,
 };
+
+
+
+
+
+
+
+
+
+
+

@@ -1,9 +1,9 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>11st Click Runner</title>
+  <title>Market Click Runner</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -11,26 +11,62 @@
     <header class="hero">
       <div>
         <p class="eyebrow">Naver Shopping Runner</p>
-        <h1>일반 크롬으로 네이버 가격비교에서 11번가 확인</h1>
-        <p class="subcopy">PC에 설치된 일반 크롬을 사용합니다. 할인율이 있으면 할인 적용 가격으로 비교하고, 결과와 로그는 작업 후 저장 버튼으로 저장할 수 있습니다.</p>
+        <h1>마켓 상품 빠른 확인</h1>
+        <p class="subcopy">사용방법은 아래 파일을 클릭하세요.</p>
+        <a class="guide-link" href="./사용방법.txt" download>사용방법.txt</a>
       </div>
       <div class="status-card">
         <div id="runner-state" class="pill idle">대기 중</div>
         <div id="current-product" class="store-status">현재 상품 없음</div>
-        <div id="naver-status" class="store-status">일반 크롬 로그인 창을 열어 주세요</div>
+        <div id="naver-status" class="store-status">네이버 로그인 창을 열어 주세요.</div>
       </div>
     </header>
 
     <main class="grid">
       <section class="panel main-panel">
-        <label>입력 엑셀 파일</label>
-        <div class="inline-input top-gap">
-          <input id="excel-file-path" type="text" readonly placeholder=".xlsx 파일을 선택하세요." />
-          <button id="choose-file-button" type="button">파일 선택</button>
+        <div class="file-stack">
+          <div>
+            <label>새 작업 파일</label>
+            <div class="inline-input top-gap">
+              <input id="excel-file-path" type="text" readonly placeholder="새로 돌릴 .xlsx 파일을 선택하세요." />
+              <button id="choose-file-button" type="button">파일 선택</button>
+            </div>
+          </div>
+
+          <div>
+            <label>기존 작업 파일(선택)</label>
+            <div class="inline-input top-gap multi-action-input">
+              <input id="comparison-file-path" type="text" readonly placeholder="이미 작업한 .xlsx 파일이 있으면 선택하세요." />
+              <button id="choose-comparison-file-button" type="button">비교 파일 선택</button>
+              <button id="clear-comparison-file-button" type="button">비우기</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="execution-summary" class="summary-card hidden">
+          <div class="summary-title">실행 전 비교 요약</div>
+          <div class="summary-grid">
+            <div>
+              <span class="meta-label">새 파일 전체</span>
+              <div id="summary-total-count">0건</div>
+            </div>
+            <div>
+              <span class="meta-label">기존 파일과 중복 제외</span>
+              <div id="summary-comparison-skip-count">0건</div>
+            </div>
+            <div>
+              <span class="meta-label">새 파일 내부 중복 제외</span>
+              <div id="summary-duplicate-skip-count">0건</div>
+            </div>
+            <div>
+              <span class="meta-label">최종 실행 대상</span>
+              <div id="summary-runnable-count">0건</div>
+            </div>
+          </div>
         </div>
 
         <div class="action-row">
-          <button id="prepare-button" type="button">일반 크롬 로그인 창 열기</button>
+          <button id="prepare-button" type="button">네이버 로그인 창 열기</button>
           <button id="start-button" class="primary">시작</button>
           <button id="stop-button">중지</button>
           <button id="resume-button">재개</button>
@@ -38,8 +74,8 @@
         </div>
 
         <div class="action-row">
-          <button id="save-result-button" type="button">엑셀파일 저장</button>
-          <button id="save-log-button" type="button">로그파일 저장</button>
+          <button id="save-result-button" type="button">결과 파일 저장</button>
+          <button id="save-log-button" type="button">로그 파일 저장</button>
         </div>
 
         <div id="resume-banner" class="resume-banner hidden">
@@ -51,6 +87,13 @@
       <section class="panel settings-panel">
         <h2>고급 설정</h2>
         <div class="field-grid">
+          <label>작업 마켓
+            <select id="target-market">
+              <option value="11st">11번가</option>
+              <option value="gmarket">G마켓</option>
+              <option value="auction">옥션</option>
+            </select>
+          </label>
           <label>검색 입력 대기(ms)
             <input id="search-delay" type="number" min="100" step="100" />
           </label>
@@ -58,7 +101,7 @@
             <input id="result-load-delay" type="number" min="500" step="100" />
           </label>
           <label>할인율(%)
-            <input id="discount-rate" type="number" min="0" step="0.1" />
+            <input id="discount-rate" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="비워둘 수 없음, 0도 가능" />
           </label>
           <label>크롬 실행 경로
             <input id="chrome-path" type="text" placeholder="C:\Program Files\Google\Chrome\Application\chrome.exe" />
@@ -71,20 +114,22 @@
           </label>
         </div>
         <div class="checkbox-row">
-          <label><input id="require-seller" type="checkbox" /> 11번가 판매처 필수</label>
+          <label><input id="require-seller" type="checkbox" /> <span id="require-seller-label">11번가 판매처 필수</span></label>
           <label><input id="require-price" type="checkbox" /> 가격 비교 사용</label>
+          <label><input id="check-lowest-price" type="checkbox" checked /> 최저가 확인</label>
         </div>
+        <div id="discount-rate-warning" class="inline-warning hidden">할인율이 비어있습니다</div>
       </section>
 
       <section class="panel progress-panel">
         <h2>진행 상황</h2>
         <div class="progress-grid">
           <div>
-            <span class="meta-label">행 진행</span>
+            <span class="meta-label">전체 진행</span>
             <div id="batch-progress">0 / 0</div>
           </div>
           <div>
-            <span class="meta-label">완료 행</span>
+            <span class="meta-label">처리 완료</span>
             <div id="item-progress">0 / 0</div>
           </div>
           <div>
@@ -111,3 +156,8 @@
   <script src="./renderer.js"></script>
 </body>
 </html>
+
+
+
+
+

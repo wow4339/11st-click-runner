@@ -1,8 +1,8 @@
-const path = require('node:path');
+﻿const path = require('node:path');
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const { createProgressStore } = require('../src/progress-store');
 const { createAutomationEngine } = require('../src/automation-engine');
-const { writeResultWorkbook, writeLogText } = require('../src/log-writer');
+const { readInputWorkbook, buildExecutionPlan, writeResultWorkbook, writeLogText } = require('../src/log-writer');
 
 let mainWindow;
 let engine;
@@ -15,10 +15,23 @@ function getDefaultOutputDirectory() {
   return path.join(app.getPath('documents'), '11st Click Runner', 'results');
 }
 
+async function buildPreviewSummary(filePath, comparisonFilePath = '') {
+  if (!filePath) {
+    return null;
+  }
+
+  const inputWorkbook = await readInputWorkbook(filePath);
+  const comparisonWorkbook = comparisonFilePath ? await readInputWorkbook(comparisonFilePath) : { rows: [] };
+  return buildExecutionPlan({
+    inputRows: inputWorkbook.rows,
+    comparisonRows: comparisonWorkbook.rows,
+  }).summary;
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1240,
-    height: 900,
+    height: 960,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -91,12 +104,14 @@ ipcMain.handle('app:get-startup-state', async () => {
   return {
     savedProgress,
     defaultSettings: {
+      targetMarket: '11st',
       searchDelayMs: 1000,
       resultLoadDelayMs: 4000,
-      discountRate: 0,
+      discountRate: '',
       chromeExecutablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-      requireElevenStreetSeller: true,
+      requireTargetSeller: true,
       requireExactPrice: true,
+      checkLowestPrice: true,
       outputDirectoryPath: getDefaultOutputDirectory(),
     },
   };
@@ -104,15 +119,19 @@ ipcMain.handle('app:get-startup-state', async () => {
 
 ipcMain.handle('app:prepare-naver', async (_event, payload) => engine.prepareNaverSession(payload.settings));
 ipcMain.handle('app:recheck-naver', async () => engine.recheckPreparedSession());
+ipcMain.handle('app:preview-execution-plan', async (_event, payload) => {
+  return buildPreviewSummary(payload.filePath, payload.comparisonFilePath || '');
+});
 
 ipcMain.handle('app:start', async (_event, payload) => {
   if (!payload.filePath) {
-    throw new Error('엑셀 파일을 선택해 주세요.');
+    throw new Error('새 작업 엑셀 파일을 선택해 주세요.');
   }
 
   resetRunBuffers(payload.filePath);
   await engine.runBatchFromExcel({
     filePath: payload.filePath,
+    comparisonFilePath: payload.comparisonFilePath || '',
     settings: {
       ...payload.settings,
       outputDirectoryPath: payload.settings.outputDirectoryPath || getDefaultOutputDirectory(),
@@ -126,13 +145,14 @@ ipcMain.handle('app:start', async (_event, payload) => {
 ipcMain.handle('app:resume', async (_event, payload) => {
   const savedProgress = await progressStore.loadProgress();
   if (!savedProgress || !savedProgress.inputFilePath) {
-    throw new Error('이어할 저장 상태가 없습니다.');
+    throw new Error('이어할 진행 상태가 없습니다.');
   }
 
   resetRunBuffers(savedProgress.inputFilePath);
   latestProgress = savedProgress;
   await engine.resumeBatch({
     filePath: savedProgress.inputFilePath,
+    comparisonFilePath: savedProgress.comparisonFilePath || payload.comparisonFilePath || '',
     settings: {
       ...savedProgress.settingsSnapshot,
       ...payload.settings,
@@ -159,7 +179,8 @@ ipcMain.handle('app:save-result', async (_event, payload) => {
     filePath,
     payload.outputDirectoryPath || getDefaultOutputDirectory(),
     results,
-    'result'
+    'result',
+    { includeLowestPriceColumn: latestProgress?.settingsSnapshot?.checkLowestPrice !== false }
   );
   recordLog(`결과 파일 저장 완료: ${outputPath}`);
   return { outputPath };
@@ -200,4 +221,7 @@ ipcMain.handle('app:choose-excel-file', async () => {
   });
   return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
 });
+
+
+
 

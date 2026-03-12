@@ -1,8 +1,11 @@
-const stateEl = document.getElementById('runner-state');
+﻿const stateEl = document.getElementById('runner-state');
 const currentProductEl = document.getElementById('current-product');
 const naverStatusEl = document.getElementById('naver-status');
 const excelFilePathEl = document.getElementById('excel-file-path');
 const chooseFileButtonEl = document.getElementById('choose-file-button');
+const comparisonFilePathEl = document.getElementById('comparison-file-path');
+const chooseComparisonFileButtonEl = document.getElementById('choose-comparison-file-button');
+const clearComparisonFileButtonEl = document.getElementById('clear-comparison-file-button');
 const prepareButtonEl = document.getElementById('prepare-button');
 const startButtonEl = document.getElementById('start-button');
 const stopButtonEl = document.getElementById('stop-button');
@@ -19,7 +22,14 @@ const resumeBannerEl = document.getElementById('resume-banner');
 const resumeSummaryEl = document.getElementById('resume-summary');
 const clearLogEl = document.getElementById('clear-log');
 const chooseOutputDirectoryEl = document.getElementById('choose-output-directory');
+const executionSummaryEl = document.getElementById('execution-summary');
+const summaryTotalCountEl = document.getElementById('summary-total-count');
+const summaryComparisonSkipCountEl = document.getElementById('summary-comparison-skip-count');
+const summaryDuplicateSkipCountEl = document.getElementById('summary-duplicate-skip-count');
+const summaryRunnableCountEl = document.getElementById('summary-runnable-count');
 
+const targetMarketEl = document.getElementById('target-market');
+const requireSellerLabelEl = document.getElementById('require-seller-label');
 const searchDelayEl = document.getElementById('search-delay');
 const resultLoadDelayEl = document.getElementById('result-load-delay');
 const discountRateEl = document.getElementById('discount-rate');
@@ -27,9 +37,27 @@ const chromePathEl = document.getElementById('chrome-path');
 const outputDirectoryEl = document.getElementById('output-directory');
 const requireSellerEl = document.getElementById('require-seller');
 const requirePriceEl = document.getElementById('require-price');
+const checkLowestPriceEl = document.getElementById('check-lowest-price');
+const discountRateWarningEl = document.getElementById('discount-rate-warning');
 
 let selectedFilePath = '';
+let selectedComparisonFilePath = '';
 let loginWindowOpened = false;
+let executionSummary = null;
+
+const MARKET_LABELS = {
+  '11st': '11번가',
+  gmarket: 'G마켓',
+  auction: '옥션',
+};
+
+function getMarketLabel(value) {
+  return MARKET_LABELS[value] || MARKET_LABELS['11st'];
+}
+
+function syncRequireSellerLabel() {
+  requireSellerLabelEl.textContent = `${getMarketLabel(targetMarketEl.value)} 판매처 필수`;
+}
 
 function appendLog(message) {
   const stamp = new Date().toLocaleTimeString();
@@ -46,26 +74,103 @@ function setNaverStatus(message) {
   naverStatusEl.textContent = message;
 }
 
+function formatCount(count) {
+  return new Intl.NumberFormat('ko-KR').format(Number(count || 0)) + '건';
+}
+
+function showDiscountRateWarning() {
+  discountRateWarningEl.classList.remove('hidden');
+}
+
+function hideDiscountRateWarning() {
+  discountRateWarningEl.classList.add('hidden');
+}
+
+function ensureDiscountRateEntered() {
+  if (discountRateEl.value.trim() !== '') {
+    hideDiscountRateWarning();
+    return true;
+  }
+
+  showDiscountRateWarning();
+  window.setTimeout(() => {
+    discountRateEl.focus();
+    discountRateEl.select();
+  }, 0);
+  return false;
+}
+
+function normalizeDiscountRateInput() {
+  const sanitized = discountRateEl.value
+    .replace(/[^0-9.]/g, '')
+    .replace(/(\..*)\./g, '$1');
+
+  if (discountRateEl.value !== sanitized) {
+    discountRateEl.value = sanitized;
+  }
+
+  if (discountRateEl.value.trim() !== '') {
+    hideDiscountRateWarning();
+  }
+}
+
 function readSettings() {
   return {
+    targetMarket: targetMarketEl.value || '11st',
     searchDelayMs: Number(searchDelayEl.value || 1000),
     resultLoadDelayMs: Number(resultLoadDelayEl.value || 4000),
     discountRate: Number(discountRateEl.value || 0),
     chromeExecutablePath: chromePathEl.value.trim(),
-    requireElevenStreetSeller: requireSellerEl.checked,
+    requireTargetSeller: requireSellerEl.checked,
     requireExactPrice: requirePriceEl.checked,
+    checkLowestPrice: checkLowestPriceEl.checked,
     outputDirectoryPath: outputDirectoryEl.value.trim(),
   };
 }
 
 function applySettings(settings) {
+  targetMarketEl.value = settings.targetMarket || '11st';
   searchDelayEl.value = settings.searchDelayMs;
   resultLoadDelayEl.value = settings.resultLoadDelayMs;
-  discountRateEl.value = settings.discountRate || 0;
+  discountRateEl.value = settings.discountRate ?? '';
   chromePathEl.value = settings.chromeExecutablePath || '';
-  requireSellerEl.checked = settings.requireElevenStreetSeller;
+  requireSellerEl.checked = settings.requireTargetSeller ?? settings.requireElevenStreetSeller !== false;
   requirePriceEl.checked = settings.requireExactPrice;
+  checkLowestPriceEl.checked = settings.checkLowestPrice !== false;
   outputDirectoryEl.value = settings.outputDirectoryPath || '';
+  hideDiscountRateWarning();
+  syncRequireSellerLabel();
+}
+
+function renderExecutionSummary(summary) {
+  executionSummary = summary || null;
+  if (!summary) {
+    executionSummaryEl.classList.add('hidden');
+    summaryTotalCountEl.textContent = formatCount(0);
+    summaryComparisonSkipCountEl.textContent = formatCount(0);
+    summaryDuplicateSkipCountEl.textContent = formatCount(0);
+    summaryRunnableCountEl.textContent = formatCount(0);
+    return;
+  }
+
+  executionSummaryEl.classList.remove('hidden');
+  summaryTotalCountEl.textContent = formatCount(summary.inputTotalCount);
+  summaryComparisonSkipCountEl.textContent = formatCount(summary.skippedByComparisonCount);
+  summaryDuplicateSkipCountEl.textContent = formatCount(summary.skippedByDuplicateCount);
+  summaryRunnableCountEl.textContent = formatCount(summary.runnableCount);
+}
+
+async function refreshExecutionPreview() {
+  if (!selectedFilePath) {
+    renderExecutionSummary(null);
+    return;
+  }
+
+  const summary = await window.runnerApi.previewExecutionPlan({
+    filePath: selectedFilePath,
+    comparisonFilePath: selectedComparisonFilePath,
+  });
+  renderExecutionSummary(summary);
 }
 
 function renderSavedProgress(progress) {
@@ -81,6 +186,9 @@ function renderSavedProgress(progress) {
     selectedFilePath = progress.inputFilePath;
     excelFilePathEl.value = progress.inputFilePath;
   }
+  selectedComparisonFilePath = progress.comparisonFilePath || '';
+  comparisonFilePathEl.value = selectedComparisonFilePath;
+  renderExecutionSummary(progress.executionSummary || executionSummary);
 }
 
 async function boot() {
@@ -97,19 +205,35 @@ chooseFileButtonEl.addEventListener('click', async () => {
   if (filePath) {
     selectedFilePath = filePath;
     excelFilePathEl.value = filePath;
+    await refreshExecutionPreview();
   }
+});
+
+chooseComparisonFileButtonEl.addEventListener('click', async () => {
+  const filePath = await window.runnerApi.chooseExcelFile();
+  if (filePath) {
+    selectedComparisonFilePath = filePath;
+    comparisonFilePathEl.value = filePath;
+    await refreshExecutionPreview();
+  }
+});
+
+clearComparisonFileButtonEl.addEventListener('click', async () => {
+  selectedComparisonFilePath = '';
+  comparisonFilePathEl.value = '';
+  await refreshExecutionPreview();
 });
 
 prepareButtonEl.addEventListener('click', async () => {
   try {
-    appendLog('일반 크롬 로그인 창을 엽니다. 로그인 후 이 앱으로 돌아와 시작을 누르세요.');
+    appendLog('네이버 로그인 창을 엽니다. 로그인 완료 후 바로 시작할 수 있습니다.');
     await window.runnerApi.prepareNaver({ settings: readSettings() });
     loginWindowOpened = true;
-    setNaverStatus('일반 크롬 로그인 창 열림 - 로그인 후 시작 가능');
-    appendLog('일반 크롬 로그인 창이 열렸습니다. 로그인 완료 후 바로 시작할 수 있습니다.');
+    setNaverStatus('네이버 로그인 창 열림 - 로그인 완료 후 시작 가능');
+    appendLog('네이버 로그인 창이 열렸습니다. 로그인 완료 후 바로 시작할 수 있습니다.');
   } catch (error) {
-    appendLog(`일반 크롬 로그인 창 열기 오류: ${error.message || error}`);
-    setNaverStatus('로그인 창을 열지 못했습니다');
+    appendLog(`네이버 로그인 창 열기 오류: ${error.message || error}`);
+    setNaverStatus('네이버 로그인 창을 열지 못했습니다.');
     setRunnerState('error', '오류');
   }
 });
@@ -123,13 +247,21 @@ chooseOutputDirectoryEl.addEventListener('click', async () => {
 
 startButtonEl.addEventListener('click', async () => {
   try {
-    if (!loginWindowOpened) {
-      appendLog('로그인 창이 아직 열리지 않았습니다. 먼저 일반 크롬 로그인 창을 열어 주세요.');
+    if (!selectedFilePath) {
+      throw new Error('새 작업 파일을 먼저 선택해 주세요.');
+    }
+    if (!ensureDiscountRateEntered()) {
+      return;
+    }
+    await refreshExecutionPreview();
+    if (!loginWindowOpened && executionSummary && executionSummary.runnableCount > 0) {
+      appendLog('네이버 로그인 창이 아직 열리지 않았습니다. 먼저 로그인 창을 열어 주세요.');
     }
 
     setRunnerState('running', '실행 중');
     await window.runnerApi.start({
       filePath: selectedFilePath,
+      comparisonFilePath: selectedComparisonFilePath,
       settings: readSettings(),
     });
   } catch (error) {
@@ -140,12 +272,18 @@ startButtonEl.addEventListener('click', async () => {
 
 resumeButtonEl.addEventListener('click', async () => {
   try {
+    if (!ensureDiscountRateEntered()) {
+      return;
+    }
     if (!loginWindowOpened) {
-      appendLog('로그인 창이 아직 열리지 않았습니다. 먼저 일반 크롬 로그인 창을 열어 주세요.');
+      appendLog('네이버 로그인 창이 아직 열리지 않았습니다. 먼저 로그인 창을 열어 주세요.');
     }
 
     setRunnerState('resuming', '재개 중');
-    await window.runnerApi.resume({ settings: readSettings() });
+    await window.runnerApi.resume({
+      comparisonFilePath: selectedComparisonFilePath,
+      settings: readSettings(),
+    });
   } catch (error) {
     appendLog(`오류: ${error.message || error}`);
     setRunnerState('error', '오류');
@@ -158,9 +296,9 @@ saveResultButtonEl.addEventListener('click', async () => {
       filePath: selectedFilePath,
       outputDirectoryPath: outputDirectoryEl.value.trim(),
     });
-    appendLog(`결과 엑셀 저장 완료: ${result.outputPath}`);
+    appendLog(`결과 파일 저장 완료: ${result.outputPath}`);
   } catch (error) {
-    appendLog(`결과 엑셀 저장 오류: ${error.message || error}`);
+    appendLog(`결과 파일 저장 오류: ${error.message || error}`);
   }
 });
 
@@ -190,13 +328,17 @@ resetButtonEl.addEventListener('click', async () => {
   currentNameEl.textContent = '-';
   currentPriceEl.textContent = '-';
   currentProductEl.textContent = '현재 상품 없음';
-  setNaverStatus('일반 크롬 로그인 창을 다시 열어 주세요');
+  setNaverStatus('네이버 로그인 창을 다시 열어 주세요.');
   loginWindowOpened = false;
   setRunnerState('idle', '대기 중');
 });
 
 clearLogEl.addEventListener('click', () => {
   logOutputEl.textContent = '';
+});
+
+discountRateEl.addEventListener('input', () => {
+  normalizeDiscountRateInput();
 });
 
 window.runnerApi.onLog((message) => {
@@ -214,7 +356,7 @@ window.runnerApi.onState((payload) => {
   if (payload.status === 'completed') {
     renderSavedProgress(null);
     loginWindowOpened = false;
-    setNaverStatus('작업 완료 - 저장 버튼으로 파일 저장 가능');
+    setNaverStatus('작업 완료 - 저장 버튼으로 파일을 저장할 수 있습니다.');
   }
 });
 
@@ -227,7 +369,17 @@ window.runnerApi.onItemProgress((payload) => {
   itemProgressEl.textContent = `${payload.current} / ${payload.total}`;
 });
 
+targetMarketEl.addEventListener('change', () => {
+  syncRequireSellerLabel();
+});
+
 boot().catch((error) => {
   appendLog(`초기화 실패: ${error.message || error}`);
   setRunnerState('error', '초기화 실패');
 });
+
+
+
+
+
+
