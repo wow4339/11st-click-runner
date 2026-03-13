@@ -1,6 +1,8 @@
 ﻿const stateEl = document.getElementById('runner-state');
 const currentProductEl = document.getElementById('current-product');
 const naverStatusEl = document.getElementById('naver-status');
+const downloadGuideButtonEl = document.getElementById('download-guide-button');
+const downloadTemplateButtonEl = document.getElementById('download-template-button');
 const excelFilePathEl = document.getElementById('excel-file-path');
 const chooseFileButtonEl = document.getElementById('choose-file-button');
 const comparisonFilePathEl = document.getElementById('comparison-file-path');
@@ -235,6 +237,28 @@ prepareButtonEl.addEventListener('click', async () => {
     appendLog(`네이버 로그인 창 열기 오류: ${error.message || error}`);
     setNaverStatus('네이버 로그인 창을 열지 못했습니다.');
     setRunnerState('error', '오류');
+  }
+});
+
+downloadGuideButtonEl.addEventListener('click', async () => {
+  try {
+    const result = await window.runnerApi.downloadGuideFile();
+    if (result && result.outputPath) {
+      appendLog('사용방법 저장 완료: ' + result.outputPath);
+    }
+  } catch (error) {
+    appendLog('사용방법 저장 오류: ' + (error.message || error));
+  }
+});
+
+downloadTemplateButtonEl.addEventListener('click', async () => {
+  try {
+    const result = await window.runnerApi.downloadTemplateFile();
+    if (result && result.outputPath) {
+      appendLog('엑셀양식 저장 완료: ' + result.outputPath);
+    }
+  } catch (error) {
+    appendLog('엑셀양식 저장 오류: ' + (error.message || error));
   }
 });
 

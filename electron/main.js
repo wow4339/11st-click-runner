@@ -1,4 +1,5 @@
-﻿const path = require('node:path');
+﻿const fs = require('node:fs/promises');
+const path = require('node:path');
 const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const { createProgressStore } = require('../src/progress-store');
 const { createAutomationEngine } = require('../src/automation-engine');
@@ -13,6 +14,28 @@ let latestInputFilePath = '';
 
 function getDefaultOutputDirectory() {
   return path.join(app.getPath('documents'), '11st Click Runner', 'results');
+}
+
+
+function getBundledAssetPath(fileName) {
+  return path.join(__dirname, fileName);
+}
+
+async function saveBundledAsset(fileName, title, filters) {
+  const sourcePath = getBundledAssetPath(fileName);
+  const saveResult = await dialog.showSaveDialog({
+    title,
+    defaultPath: path.join(app.getPath('downloads'), fileName),
+    filters,
+  });
+
+  if (saveResult.canceled || !saveResult.filePath) {
+    return { canceled: true, outputPath: '' };
+  }
+
+  const buffer = await fs.readFile(sourcePath);
+  await fs.writeFile(saveResult.filePath, buffer);
+  return { canceled: false, outputPath: saveResult.filePath };
 }
 
 async function buildPreviewSummary(filePath, comparisonFilePath = '') {
@@ -30,8 +53,8 @@ async function buildPreviewSummary(filePath, comparisonFilePath = '') {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1240,
-    height: 960,
+    width: 760,
+    height: 640,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -214,6 +237,14 @@ ipcMain.handle('app:choose-output-directory', async () => {
   return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
 });
 
+ipcMain.handle('app:download-guide-file', async () => {
+  return saveBundledAsset('사용방법.txt', '사용방법 저장', [{ name: 'Text', extensions: ['txt'] }]);
+});
+
+ipcMain.handle('app:download-template-file', async () => {
+  return saveBundledAsset('엑셀양식.xlsx', '엑셀양식 저장', [{ name: 'Excel', extensions: ['xlsx'] }]);
+});
+
 ipcMain.handle('app:choose-excel-file', async () => {
   const result = await dialog.showOpenDialog({
     properties: ['openFile'],
@@ -221,6 +252,7 @@ ipcMain.handle('app:choose-excel-file', async () => {
   });
   return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
 });
+
 
 
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Market Click Runner</title>
+  <title>네이버 가격비교 상품 자동클릭기</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -11,9 +11,12 @@
     <header class="hero">
       <div>
         <p class="eyebrow">Naver Shopping Runner</p>
-        <h1>마켓 상품 빠른 확인</h1>
-        <p class="subcopy">사용방법은 아래 파일을 클릭하세요.</p>
-        <a class="guide-link" href="./사용방법.txt" download>사용방법.txt</a>
+        <h1>네이버 가격비교 상품 자동클릭기</h1>
+        <p class="subcopy">처음 사용하는 분은 사용방법과 엑셀양식을 먼저 내려받아 확인하세요.</p>
+        <div class="guide-actions">
+          <button id="download-guide-button" class="guide-link-button" type="button">사용방법.txt 다운로드</button>
+          <button id="download-template-button" class="guide-link-button" type="button">엑셀양식.xlsx 다운로드</button>
+        </div>
       </div>
       <div class="status-card">
         <div id="runner-state" class="pill idle">대기 중</div>
@@ -156,6 +159,8 @@
   <script src="./renderer.js"></script>
 </body>
 </html>
+
+
 
 
 

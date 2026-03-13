@@ -30,9 +30,9 @@ const PRODUCT_LINK_SELECTOR = 'a.product_link__aFnaq[href], a[href][data-shp-con
 const POPUP_KEEP_OPEN_MS = 30000;
 
 const MARKET_CONFIGS = {
-  '11st': { label: '11번가' },
-  gmarket: { label: 'G마켓' },
-  auction: { label: '옥션' },
+  '11st': { label: '\u0031\u0031\uBC88\uAC00', priceTolerance: 20 },
+  gmarket: { label: 'G\uB9C8\uCF13', priceTolerance: 150 },
+  auction: { label: '\uC625\uC158', priceTolerance: 150 },
 };
 
 const DEFAULTS = {
@@ -69,6 +69,10 @@ function normalizeSettings(settings) {
 
 function getMarketConfig(targetMarket) {
   return MARKET_CONFIGS[targetMarket] || MARKET_CONFIGS[DEFAULTS.targetMarket];
+}
+
+function getEffectivePriceTolerance(settings) {
+  return getMarketConfig(settings && settings.targetMarket).priceTolerance;
 }
 
 function candidateMatchesTargetMarket(candidate, targetMarket) {
@@ -147,7 +151,7 @@ function pricesMatch(rowPrice, candidatePrice, settings) {
     return false;
   }
 
-  return Math.abs(expectedPrice - candidatePrice) <= settings.priceTolerance;
+  return Math.abs(expectedPrice - candidatePrice) <= getEffectivePriceTolerance(settings);
 }
 
 function createFreshProgress(filePath, rows, settings, comparisonFilePath = '', executionSummary = null, initialResults = {}) {
@@ -315,19 +319,23 @@ function createAutomationEngine({ progressStore }) {
           cursor = cursor.parentElement;
         }
 
+        const sellerImageAltText = compactText(Array.from(scope.querySelectorAll('img[alt]')).map((node) => node.getAttribute('alt') || '').join(' '));
         const sellerText = compactText(Array.from(scope.querySelectorAll('img[alt], button, span, a, div')).map((node) => node.getAttribute('alt') || node.textContent || '').join(' '));
         const productName = parseProductName(anchor);
-        const isForeign = Array.from(scope.querySelectorAll('button')).some((button) => compactText(button.textContent) === '\uD574\uC678');
+        const isForeign = Array.from(scope.querySelectorAll('button')).some((button) => compactText(button.textContent) === '해외');
         const price = parsePrice(scope, anchor);
+        const providerId = compactText(anchor.getAttribute('data-shp-contents-provider-id'));
 
-        const normalizedSellerText = sellerText.toLowerCase();
+        const normalizedSellerText = compactText(sellerText + ' ' + sellerImageAltText).toLowerCase();
 
         return {
           href: anchor.href,
           productName,
           sellerText,
-          isElevenStreet: sellerText.includes('\u0031\u0031\uBC88\uAC00'),
-          isGmarket: normalizedSellerText.includes('g마켓') || normalizedSellerText.includes('gmarket'),
+          sellerImageAltText,
+          providerId,
+          isElevenStreet: sellerText.includes('11번가'),
+          isGmarket: normalizedSellerText.includes('g\uB9C8\uCF13') || normalizedSellerText.includes('gmarket'),
           isAuction: normalizedSellerText.includes('옥션') || normalizedSellerText.includes('auction'),
           isForeign,
           price,
@@ -351,19 +359,59 @@ function createAutomationEngine({ progressStore }) {
     });
   }
 
-  function findMatchingOffer(candidates, row, settings) {
-    const ranked = rankCandidates(candidates, row, settings);
-    return ranked
-      .filter((candidate) => !candidate.isForeign)
-      .filter((candidate) => !settings.requireTargetSeller || candidateMatchesTargetMarket(candidate, settings.targetMarket))
-      .filter((candidate) => candidate.similarity >= 0.9)
-      .filter((candidate) => pricesMatch(row[PRICE_KEY], candidate.price, settings))
+  function evaluateCandidate(candidate, row, settings) {
+    const rejectionReasons = [];
+    if (settings.requireTargetSeller && !candidateMatchesTargetMarket(candidate, settings.targetMarket)) {
+      rejectionReasons.push('\uD310\uB9E4\uCC98 \uBD88\uC77C\uCE58');
+    }
+    if (candidate.similarity < 0.9) {
+      rejectionReasons.push('\uC0C1\uD488\uBA85 \uC720\uC0AC\uB3C4 \uBD80\uC871');
+    }
+    if (candidate.price === null || candidate.price === undefined) {
+      rejectionReasons.push('\uAC00\uACA9 \uC5C6\uC74C');
+    } else if (!pricesMatch(row[PRICE_KEY], candidate.price, settings)) {
+      rejectionReasons.push('\uAC00\uACA9 \uC624\uCC28 \uCD08\uACFC');
+    }
+
+    return {
+      ...candidate,
+      rejectionReasons,
+      isMatchCandidate: rejectionReasons.length === 0,
+    };
+  }
+
+  function buildCandidateDiagnostics(candidates, row, settings) {
+    return rankCandidates(candidates, row, settings).map((candidate) => evaluateCandidate(candidate, row, settings));
+  }
+
+  function findMatchingOffer(candidateDiagnostics) {
+    return candidateDiagnostics
+      .filter((candidate) => candidate.isMatchCandidate)
       .sort((left, right) => {
         if (left.priceDiff !== right.priceDiff) {
           return left.priceDiff - right.priceDiff;
         }
         return right.similarity - left.similarity;
       })[0] || null;
+  }
+
+  function formatCandidateDebugLine(candidate, settings) {
+    const marketConfig = getMarketConfig(settings.targetMarket);
+    const sellerLabel = candidate.sellerImageAltText || candidate.sellerText || '\uD310\uB9E4\uCC98 \uC815\uBCF4 \uC5C6\uC74C';
+    const reasons = candidate.rejectionReasons.length ? candidate.rejectionReasons.join(', ') : '\uD1B5\uACFC';
+    const priceText = candidate.price == null ? LOWEST_PRICE_UNAVAILABLE : formatPrice(candidate.price);
+    const priceDiffText = Number.isFinite(candidate.priceDiff) ? formatPrice(candidate.priceDiff) : LOWEST_PRICE_UNAVAILABLE;
+    return [
+      sellerLabel,
+      priceText,
+      'similarity=' + candidate.similarity.toFixed(3),
+      'priceDiff=' + priceDiffText,
+      'providerId=' + (candidate.providerId || '-'),
+      'target=' + marketConfig.label,
+      'reasons=' + reasons,
+      candidate.isForeign ? '\uD574\uC678' : '\uAD6D\uB0B4',
+      candidate.productName,
+    ].join(' / ');
   }
 
   function formatPrice(value) {
@@ -616,10 +664,10 @@ function createAutomationEngine({ progressStore }) {
               continue;
             }
 
-            comparedCandidates = rankCandidates(candidates, row, normalizedSettings);
+            comparedCandidates = buildCandidateDiagnostics(candidates, row, normalizedSettings);
             const targetMarketCount = comparedCandidates.filter((candidate) => candidateMatchesTargetMarket(candidate, normalizedSettings.targetMarket)).length;
-            emit(callbacks, 'onLog', 'Candidates found: ' + candidates.length + ' / ' + targetMarketConfig.label + ' candidates: ' + targetMarketCount);
-            match = findMatchingOffer(candidates, row, normalizedSettings);
+            emit(callbacks, 'onLog', 'Candidates found: ' + candidates.length + ' / ' + targetMarketConfig.label + ' candidates: ' + targetMarketCount + ' / tolerance: ' + getEffectivePriceTolerance(normalizedSettings) + '\uC6D0');
+            match = findMatchingOffer(comparedCandidates);
             break;
           }
 
@@ -649,6 +697,18 @@ function createAutomationEngine({ progressStore }) {
             emit(callbacks, 'onLog', 'Matched ' + targetMarketConfig.label + ' item: ' + match.productName + ' / ' + String(match.price || '') + ' / similarity=' + String(match.similarity));
           } else {
             emit(callbacks, 'onLog', 'No matching ' + targetMarketConfig.label + ' item found.');
+            comparedCandidates
+              .slice()
+              .sort((left, right) => {
+                if (left.priceDiff !== right.priceDiff) {
+                  return left.priceDiff - right.priceDiff;
+                }
+                return right.similarity - left.similarity;
+              })
+              .slice(0, 3)
+              .forEach((candidate, candidateIndex) => {
+                emit(callbacks, 'onLog', 'Candidate review ' + (candidateIndex + 1) + ': ' + formatCandidateDebugLine(candidate, normalizedSettings));
+              });
           }
         } catch (error) {
           emit(callbacks, 'onLog', 'Row error: ' + String(error.message || error));
@@ -711,14 +771,4 @@ function createAutomationEngine({ progressStore }) {
 module.exports = {
   createAutomationEngine,
 };
-
-
-
-
-
-
-
-
-
-
 
