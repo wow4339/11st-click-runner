@@ -28,6 +28,13 @@ const NAVER_LOGIN_URL = 'https://nid.naver.com/nidlogin.login';
 const VIEWPORT = { width: 1440, height: 1200 };
 const PRODUCT_LINK_SELECTOR = 'a.product_link__aFnaq[href], a[href][data-shp-contents-id], a[href][title]';
 const POPUP_KEEP_OPEN_MS = 30000;
+const MAX_CONCURRENT_POPUPS = 6;
+// progress.json 파일 저장 간격 (N개 상품마다 1회 저장)
+// 매 상품마다 저장하면 결과가 쌓일수록 JSON 변환+파일쓰기가 느려짐
+// 50개마다 저장하면 쓰기 횟수가 1/50로 줄어 대량 작업 시 부담 감소
+// 중지/에러 시에는 간격과 무관하게 즉시 저장하므로 재개 기능에 영향 없음
+// 최악의 경우 마지막 저장 이후 49개까지 재작업할 수 있음
+const PROGRESS_SAVE_INTERVAL = 50;
 
 const MARKET_CONFIGS = {
   '11st': { label: '\u0031\u0031\uBC88\uAC00', priceTolerance: 20 },
@@ -58,10 +65,10 @@ function normalizeSettings(settings) {
     ...DEFAULTS,
     ...source,
     targetMarket: MARKET_CONFIGS[source.targetMarket] ? source.targetMarket : DEFAULTS.targetMarket,
-    searchDelayMs: Number(source.searchDelayMs || DEFAULTS.searchDelayMs),
-    resultLoadDelayMs: Number(source.resultLoadDelayMs || DEFAULTS.resultLoadDelayMs),
-    discountRate: Number(source.discountRate || DEFAULTS.discountRate),
-    priceTolerance: Number(source.priceTolerance || DEFAULTS.priceTolerance),
+    searchDelayMs: Number(source.searchDelayMs ?? DEFAULTS.searchDelayMs),
+    resultLoadDelayMs: Number(source.resultLoadDelayMs ?? DEFAULTS.resultLoadDelayMs),
+    discountRate: Number(source.discountRate ?? DEFAULTS.discountRate),
+    priceTolerance: Number(source.priceTolerance ?? DEFAULTS.priceTolerance),
     requireTargetSeller: source.requireTargetSeller ?? source.requireElevenStreetSeller !== false,
     requireExactPrice: source.requireExactPrice !== false,
   };
@@ -521,6 +528,12 @@ function createAutomationEngine({ progressStore }) {
         if (!newPage.isClosed()) {
           await newPage.close().catch(() => {});
         }
+        // 닫기 실패 시 한번 더 시도
+        await sleep(1000);
+        if (!newPage.isClosed()) {
+          emit(callbacks, 'onLog', 'Popup close retry: ' + label);
+          await newPage.close().catch(() => {});
+        }
         emit(callbacks, 'onLog', 'Popup closed: ' + label);
         await bringMainPageToFront(mainPage);
       } catch (error) {
@@ -532,7 +545,21 @@ function createAutomationEngine({ progressStore }) {
     task.finally(() => pendingPopupTasks.delete(task));
   }
 
+  async function closeOrphanedTabs(context, mainPage, callbacks) {
+    const pages = context.pages();
+    const orphaned = pages.filter((p) => p !== mainPage && !p.isClosed());
+    if (orphaned.length > MAX_CONCURRENT_POPUPS) {
+      const toClose = orphaned.slice(0, orphaned.length - MAX_CONCURRENT_POPUPS);
+      for (const p of toClose) {
+        emit(callbacks, 'onLog', 'Closing orphaned tab (' + orphaned.length + ' open)');
+        await p.close().catch(() => {});
+      }
+    }
+  }
+
   async function clickOffer(page, context, candidate, callbacks, pendingPopupTasks) {
+    await waitForPopupSlot(pendingPopupTasks, callbacks);
+
     let locator = null;
     if (candidate.href) {
       locator = page.locator('a[href="' + candidate.href + '"]').first();
@@ -631,6 +658,8 @@ function createAutomationEngine({ progressStore }) {
           throw new StopRequestedError();
         }
 
+        await closeOrphanedTabs(context, page, callbacks);
+
         const row = rows[index];
         const productName = row[PRODUCT_NAME_KEY] || '';
         const comparisonPrice = computeComparisonPrice(row[PRICE_KEY], normalizedSettings);
@@ -668,7 +697,9 @@ function createAutomationEngine({ progressStore }) {
             const targetMarketCount = comparedCandidates.filter((candidate) => candidateMatchesTargetMarket(candidate, normalizedSettings.targetMarket)).length;
             emit(callbacks, 'onLog', 'Candidates found: ' + candidates.length + ' / ' + targetMarketConfig.label + ' candidates: ' + targetMarketCount + ' / tolerance: ' + getEffectivePriceTolerance(normalizedSettings) + '\uC6D0');
             match = findMatchingOffer(comparedCandidates);
-            break;
+            if (match) {
+              break;
+            }
           }
 
           if (match) {
@@ -716,7 +747,11 @@ function createAutomationEngine({ progressStore }) {
 
         progress.results[String(row.rowNumber)] = result;
         progress.currentRowIndex = index + 1;
-        await saveAndEmitProgress(progress, callbacks);
+        if ((index + 1) % PROGRESS_SAVE_INTERVAL === 0 || index + 1 === rows.length) {
+          await saveAndEmitProgress(progress, callbacks);
+        } else {
+          emit(callbacks, 'onProgress', progress);
+        }
         emit(callbacks, 'onItemProgress', { current: index + 1, total: rows.length });
         emit(callbacks, 'onLog', productName + ' -> ' + result[RESULT_VALUE_KEY]);
       }

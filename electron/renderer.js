@@ -61,10 +61,39 @@ function syncRequireSellerLabel() {
   requireSellerLabelEl.textContent = `${getMarketLabel(targetMarketEl.value)} 판매처 필수`;
 }
 
+// 로그 출력 최적화
+// 기존: textContent += 방식은 누적된 전체 텍스트를 매번 새로 생성 → O(n)
+//        2만개 작업 후반부에는 한 줄 추가에 수백ms 걸려서 IPC 큐가 밀림
+//        같은 큐로 오는 진행 카운터도 같이 밀려서 사이트 작업과 표시가 어긋남
+// 개선: 텍스트 노드 직접 추가(O(1)) + 최대 2000줄 유지(DOM 작게) + 스크롤 throttle
+const MAX_LOG_LINES = 2000;
+let logLineCount = 0;
+let scrollPending = false;
+
+function scheduleScroll() {
+  if (scrollPending) return;
+  scrollPending = true;
+  requestAnimationFrame(() => {
+    logOutputEl.scrollTop = logOutputEl.scrollHeight;
+    scrollPending = false;
+  });
+}
+
 function appendLog(message) {
   const stamp = new Date().toLocaleTimeString();
-  logOutputEl.textContent += `[${stamp}] ${message}\n`;
-  logOutputEl.scrollTop = logOutputEl.scrollHeight;
+  logOutputEl.appendChild(document.createTextNode(`[${stamp}] ${message}\n`));
+  logLineCount += 1;
+
+  // 오래된 로그 잘라내기 (DOM 크기 제한)
+  if (logLineCount > MAX_LOG_LINES + 200) {
+    const text = logOutputEl.textContent;
+    const lines = text.split('\n');
+    const trimmed = lines.slice(lines.length - MAX_LOG_LINES - 1).join('\n');
+    logOutputEl.textContent = trimmed;
+    logLineCount = MAX_LOG_LINES;
+  }
+
+  scheduleScroll();
 }
 
 function setRunnerState(status, message) {
@@ -359,6 +388,7 @@ resetButtonEl.addEventListener('click', async () => {
 
 clearLogEl.addEventListener('click', () => {
   logOutputEl.textContent = '';
+  logLineCount = 0;
 });
 
 discountRateEl.addEventListener('input', () => {
